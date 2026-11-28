@@ -47,11 +47,11 @@ void main() {
       messenger.setMockMethodCallHandler(overlay, null);
     });
 
-    void addNotification(String title) {
+    void addNotification(String title, String body) {
       notifications.insert(0, {
         'id': notifications.length + 1,
         'title': title,
-        'body': 'Test',
+        'body': body,
         'timestamp': DateTime.now().toIso8601String(),
         'is_read': 0,
       });
@@ -62,15 +62,19 @@ void main() {
     final notificationTab = find.descendant(
         of: find.byType(BottomAppBar), matching: find.text('Thông báo'));
 
-    addNotification('First result');
+    addNotification('First result', 'Kết quả: NGƯỜI THẬT — 84.6%');
     await tester.tap(notificationTab);
     await tester.pumpAndSettle();
     expect(find.text('First result'), findsOneWidget);
+    expect(
+        find.text('Chưa phát hiện dấu hiệu giả mạo — 84.6%'), findsOneWidget);
+    expect(find.textContaining('NGƯỜI THẬT'), findsNothing);
 
-    addNotification('Second result');
+    addNotification('Second result', 'Phát hiện dấu hiệu giả mạo — 79.5%');
     await tester.tap(notificationTab);
     await tester.pumpAndSettle();
     expect(find.text('Second result'), findsOneWidget);
+    expect(find.text('Phát hiện dấu hiệu giả mạo — 79.5%'), findsOneWidget);
 
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();

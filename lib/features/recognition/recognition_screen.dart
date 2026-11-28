@@ -13,6 +13,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/models/history_entry.dart';
 import '../../core/models/notification_entry.dart';
+import '../../core/recognition_labels.dart';
 import 'firebase_endpoint.dart';
 
 // Log chỉ in khi chạy bản debug (flutter run), hoặc khi build kèm --dart-define=MICROART_LOG=true.
@@ -726,9 +727,10 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       description: description,
       timestamp: DateTime.now(),
     ));
+    final resultLabel = isReal ? noForgeryDetectedLabel : forgeryDetectedLabel;
     await DatabaseHelper.instance.insertNotification(NotificationEntry(
       title: isReal ? 'Nhận diện hoàn tất' : 'Cảnh báo',
-      body: '${isReal ? "Kết quả: NGƯỜI THẬT" : "Phát hiện dấu hiệu giả mạo"} — ${confidence.toStringAsFixed(1)}%',
+      body: '$resultLabel — ${confidence.toStringAsFixed(1)}%',
       timestamp: DateTime.now(),
     ));
 

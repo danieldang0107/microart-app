@@ -1,4 +1,8 @@
+import '../recognition_labels.dart';
+
 class NotificationEntry {
+  static final _legacyRealLabel = RegExp(r'^Kết quả: NGƯỜI THẬT(?= — |$)');
+
   final int? id;
   final String title;
   final String body;
@@ -27,7 +31,10 @@ class NotificationEntry {
     return NotificationEntry(
       id: map['id'] as int?,
       title: map['title'] as String,
-      body: map['body'] as String,
+      body: (map['body'] as String).replaceFirst(
+        _legacyRealLabel,
+        noForgeryDetectedLabel,
+      ),
       timestamp: DateTime.parse(map['timestamp'] as String),
       isRead: (map['is_read'] as int) == 1,
     );
