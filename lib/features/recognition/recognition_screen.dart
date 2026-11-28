@@ -61,6 +61,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TabNavigationController.recognitionStartRequests.addListener(_beginRecognition);
     _refreshOverlayPermission();
     _resetStaleOverlayState();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 400), (t) => _checkPending());
@@ -90,6 +91,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    TabNavigationController.recognitionStartRequests.removeListener(_beginRecognition);
     _pollTimer?.cancel();
     super.dispose();
   }
@@ -172,8 +174,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
           '• Khung xanh phải che đúng MẶT CỦA BẠN (ô nhỏ của bạn trong cuộc gọi). Hệ thống sẽ không '
           'phân tích vùng đó.\n\n'
           '• Bên kia chỉ nên có 1 người.\n\n'
-          '• Đoạn video 10 giây được gửi lên máy chủ để phân tích rồi xoá. Hãy xin phép người bên kia '
-          'trước khi kiểm tra.',
+          '• App ghi khoảng 10 giây màn hình. Dữ liệu ghi cần cho lượt kiểm tra được gửi lên máy chủ. '
+          'Hãy xin phép người bên kia trước khi kiểm tra.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
@@ -186,7 +188,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
 
   // Gọi 1 request rỗng để máy chủ khởi động trước (khởi động lạnh mất ~13s) — chạy ngầm trong lúc
   // người dùng cấp quyền và phóng to cuộc gọi, nên khi video được gửi lên thì máy chủ đã sẵn sàng.
-  Future<void> _warmUpServer() async {
+  Future<bool?> _warmUpServer() async {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
@@ -200,8 +202,11 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       final resp = await req.close().timeout(const Duration(seconds: 60));
       await resp.drain();
       _log('[MicroArt] đã đánh thức máy chủ');
+      if (resp.statusCode != HttpStatus.ok) return null;
+      return resp.headers.value('x-microact-preview') == 'jpeg-456';
     } catch (e) {
       _log('[MicroArt] đánh thức máy chủ không được (bỏ qua): $e');
+      return null;
     } finally {
       client?.close();
     }
@@ -220,6 +225,10 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       if (mounted) _showSnack('Chưa lấy được địa chỉ máy chủ. Hãy kiểm tra mạng và thử lại.');
       return false;
     }
+  }
+
+  void _beginRecognition() {
+    unawaited(_startRecognition(showWarning: true));
   }
 
   Future<void> _startRecognition({bool showWarning = false}) async {
@@ -272,7 +281,10 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
         await prefs.setDouble('screen_h_dp', screenH);
       }
 
-      unawaited(_warmUpServer());
+      final previewMode = _warmUpServer().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => null,
+      );
 
       // Bước 1: xin quyền ghi màn hình — plugin hỏi quyền và BẮT ĐẦU GHI ngay khi được cấp.
       final videoName = 'microart_${DateTime.now().millisecondsSinceEpoch}';
@@ -312,7 +324,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       await _moveAppToBackground();
 
       // Bước 3: chờ ✓ -> ghi đủ thời lượng -> dừng -> gửi server.
-      await _runSession(recStartMs);
+      await _runSession(recStartMs, previewMode);
     } catch (e) {
       _log('[MicroArt] _startRecognition LỖI: $e');
       _showSnack('Lỗi: $e');
@@ -346,7 +358,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     _log('[MicroArt] CẢNH BÁO: không đặt được vị trí khung ban đầu sau 12 lần thử');
   }
 
-  Future<void> _runSession(int recStartMs) async {
+  Future<void> _runSession(int recStartMs, Future<bool?> previewMode) async {
     final prefs = await SharedPreferences.getInstance();
 
     int? confirmMs;
@@ -418,14 +430,30 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     if (videoPath == null || videoPath.isEmpty) {
       outcome = {'error': 'Không lấy được video đã ghi. Hãy thử lại.'};
     } else {
-      // Cắt đúng đoạn cần phân tích + nén trước khi gửi (nhẹ hơn nhiều, upload nhanh). Lỗi thì gửi file gốc.
-      final prepared = await _prepareUpload(videoPath, trimStartSec);
-      outcome = await _analyze(prepared.path, prepared.trimSec, zone, screenW, screenH);
-      if (prepared.isTemp) {
-        await _deleteQuietly(prepared.path);
-        try {
-          await VideoCompress.deleteAllCache();
-        } catch (_) {}
+      var previewOnly = await previewMode;
+      if (previewOnly == null && _firebaseDatabase.isNotEmpty) {
+        previewOnly = await _warmUpServer().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => null,
+        );
+      }
+      if (previewOnly == null && _firebaseDatabase.isNotEmpty) {
+        outcome = {'error': 'Chưa kiểm tra được chế độ máy chủ. Hãy thử lại.'};
+      } else {
+        final sendPreviews = previewOnly == true;
+        final prepared = sendPreviews
+            ? _Prepared(videoPath, trimStartSec, false)
+            : await _prepareUpload(videoPath, trimStartSec);
+        outcome = await _analyze(
+          prepared.path, prepared.trimSec, zone, screenW, screenH,
+          previewOnly: sendPreviews,
+        );
+        if (prepared.isTemp) {
+          await _deleteQuietly(prepared.path);
+          try {
+            await VideoCompress.deleteAllCache();
+          } catch (_) {}
+        }
       }
       // Riêng tư: xoá video ngay sau khi gửi. Chỉ GIỮ LẠI khi chạy bản debug (flutter run) để lấy file
       // test trên máy tính; bản release (dùng khi đi thi) luôn xoá.
@@ -566,14 +594,32 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   // Gửi video (kèm mốc cắt và vùng mặt của bạn) lên máy chủ; trả về {'isReal','confidence','description'}
   // hoặc {'error': '...'}.
   Future<Map<String, dynamic>> _analyze(
-      String videoPath, double trimStartSec, Map<String, dynamic>? zone, double screenW, double screenH) async {
+      String videoPath, double trimStartSec, Map<String, dynamic>? zone, double screenW, double screenH,
+      {required bool previewOnly}) async {
     HttpClient? client;
     try {
-      final bytes = await File(videoPath).readAsBytes();
-      final payload = <String, dynamic>{
-        'video_base64': base64Encode(bytes),
-        'trim_start_sec': trimStartSec < 0 ? 0.0 : trimStartSec,
-      };
+      final payload = <String, dynamic>{};
+      int? videoLength;
+      if (previewOnly) {
+        List<Uint8List>? frames;
+        try {
+          frames = await _nativeChannel.invokeListMethod<Uint8List>(
+            'extractPreviewFrames',
+            {'path': videoPath, 'startMs': (trimStartSec * 1000).round().clamp(0, 600000)},
+          ).timeout(const Duration(seconds: 10));
+        } catch (e) {
+          _log('[MicroArt] Lỗi trích ảnh xem trước: $e');
+        }
+        if (frames == null || frames.length != 3) {
+          return {'error': 'Không lấy được 3 ảnh xem trước. Hãy ghi lại và thử lại.'};
+        }
+        payload['frames_base64'] = frames.map(base64Encode).toList();
+      } else {
+        final bytes = await File(videoPath).readAsBytes();
+        videoLength = bytes.length;
+        payload['video_base64'] = base64Encode(bytes);
+        payload['trim_start_sec'] = trimStartSec < 0 ? 0.0 : trimStartSec;
+      }
       if (zone != null) {
         payload['exclude_zone_dp'] = {
           'left': zone['left'],
@@ -610,8 +656,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
           'server tự báo xử lý: ${srvSec}s');
       final ui = _toUiResult(data);
       final dynamic uiErr = ui['error'];
-      if (uiErr is String && uiErr.startsWith('Không đọc được video')) {
-        return {'error': 'Video vừa ghi bị lỗi (${(bytes.length / 1048576).toStringAsFixed(2)} MB). Hãy thử lại.'};
+      if (videoLength != null && uiErr is String && uiErr.startsWith('Không đọc được video')) {
+        return {'error': 'Video vừa ghi bị lỗi (${(videoLength / 1048576).toStringAsFixed(2)} MB). Hãy thử lại.'};
       }
       return ui;
     } on TimeoutException {
@@ -620,7 +666,9 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       return {'error': 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'};
     } catch (e) {
       _log('[MicroArt] LỖI khi phân tích: $e');
-      return {'error': 'Có lỗi khi gửi video lên máy chủ.'};
+      return {'error': previewOnly
+          ? 'Có lỗi khi gửi ảnh xem trước lên máy chủ.'
+          : 'Có lỗi khi gửi video lên máy chủ.'};
     } finally {
       client?.close();
     }
@@ -651,15 +699,13 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
 
   // Câu ngắn hiện ở bong bóng.
   String _shortText(bool isReal) => isReal
-      ? 'Chuyển động khuôn mặt tự nhiên, không thấy dấu hiệu bất thường.'
-      : 'Phát hiện dấu hiệu bất thường ở khuôn mặt, nghi giả mạo.';
+      ? 'Chưa thấy dấu hiệu bất thường trên khuôn mặt.'
+      : 'Phát hiện dấu hiệu bất thường trên khuôn mặt.';
 
   // Câu chi tiết hơn lưu trong Lịch sử.
   String _detailText(bool isReal) => isReal
-      ? 'Hệ thống phân tích chuyển động và đặc điểm khuôn mặt trong đoạn video và không phát hiện dấu hiệu bất thường. '
-          'Các biểu hiện nhất quán với một người thật.'
-      : 'Hệ thống phát hiện dấu hiệu bất thường ở chuyển động và đặc điểm khuôn mặt. '
-          'Khuôn mặt này có khả năng là giả mạo: bị ghép/tạo bằng AI, hoặc là ảnh/video phát lại.';
+      ? 'Hệ thống đã phân tích hình ảnh và chuyển động của khuôn mặt, chưa phát hiện dấu hiệu giả mạo.'
+      : 'Hệ thống phát hiện dấu hiệu bất thường trên khuôn mặt trong đoạn video.';
 
   // Lưu lịch sử + thông báo (chỉ khi có kết quả thật) rồi báo cho overlay hiển thị.
   Future<void> _publishOutcome(SharedPreferences prefs, Map<String, dynamic> outcome) async {
@@ -758,7 +804,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: _overlayGranted == true ? () => _startRecognition(showWarning: true) : null,
+                  onPressed: _overlayGranted == true ? _beginRecognition : null,
                   icon: const Icon(Icons.play_arrow_rounded, size: 22),
                   label: const Text('Bắt đầu nhận diện'),
                   style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),

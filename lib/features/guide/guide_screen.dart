@@ -40,8 +40,7 @@ class GuideScreen extends StatelessWidget {
           const _GuideSection(
             icon: Icons.analytics_outlined,
             title: 'Bước 4 — Giữ yên khoảng 10 giây',
-            body: 'KHÔNG chạm vào màn hình trong quá trình đếm ngược. Kết quả hiện ngay trong bong bóng: NGƯỜI THẬT hoặc GIẢ MẠO, '
-                'kèm độ chính xác %. Bấm "Xem chi tiết" để xem lại trong mục Lịch sử.',
+            body: 'KHÔNG chạm vào màn hình trong quá trình đếm ngược. Kết quả và điểm phần trăm hiển thị trong bong bóng. Bấm "Xem chi tiết" để xem lại trong mục Lịch sử.',
           ),
           const SizedBox(height: 28),
           Text('Lưu ý', style: theme.textTheme.titleMedium),

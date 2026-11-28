@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'core/recognition_labels.dart';
 import 'core/theme/app_theme.dart';
 import 'shared/widgets/main_scaffold.dart';
 
@@ -62,6 +63,12 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
   static const double _maxFrame = 360;
   static const int _pillWidth = 150;
   static const int _pillHeight = 64;
+  static const int _resultWidth = 196;
+  static const int _resultHeight = 80;
+  static const Color _resultDescriptionColor = Colors.white70;
+
+  Color get _resultAccentColor =>
+      _isReal ? const Color(0xFF83E3AE) : const Color(0xFFFFABAB);
 
   double _screenW = 0;
   double _screenH = 0;
@@ -169,8 +176,8 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
     });
   }
 
-  // Bong bóng giữ nguyên kích thước (150x64) qua các bước đếm ngược/xử lý/kết quả để luôn nằm trong vùng khung
-  // (video vẫn đang được ghi thêm khoảng 1.5 giây sau khi hết đếm ngược).
+  // Bong bóng đếm ngược và xử lý nằm gọn trong vùng đã khoanh.
+  // Chỉ tăng kích thước khi video đã được phân tích và có kết quả.
   Future<void> _switchToProcessing() async {
     if (!mounted) return;
     setState(() {
@@ -215,6 +222,9 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
         return;
       }
 
+      await _loadScreenSize();
+      await _resizeKeepingPosition(_resultWidth, _resultHeight, keepOnScreen: true);
+      if (!mounted) return;
       setState(() {
         _stage = _Stage.result;
         _isReal = map['isReal'] as bool;
@@ -230,7 +240,7 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
   // mới (cần nhiều chỗ hơn) bị nhồi vào cửa sổ cũ còn nhỏ, Flutter báo tràn khung chớp nhoáng.
   Future<void> _expandResult() async {
     await _loadScreenSize();
-    await _resizeKeepingPosition(280, 200, keepOnScreen: true);
+    await _resizeKeepingPosition(280, 220, keepOnScreen: true);
     if (!mounted) return;
     setState(() => _stage = _Stage.resultExpanded);
   }
@@ -450,19 +460,35 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
         ],
       );
     }
-    final color = _isReal ? const Color(0xFF2E9E6D) : const Color(0xFFC62828);
+    final color = _resultAccentColor;
+    final label = _isReal ? noForgeryDetectedLabel : forgeryDetectedLabel;
+    final twoLineLabel = label.replaceFirst(' dấu hiệu', '\ndấu hiệu');
     return Row(
       children: [
         Icon(_isReal ? Icons.check_circle : Icons.cancel, color: color, size: 30),
         const SizedBox(width: 8),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_isReal ? 'NGƯỜI THẬT' : 'GIẢ MẠO', style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
-              Text('${_confidence.toStringAsFixed(1)}%', style: const TextStyle(color: Colors.white70, fontSize: 10)),
-            ],
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  twoLineLabel,
+                  semanticsLabel: label,
+                  softWrap: false,
+                  maxLines: 2,
+                  style: TextStyle(color: color, fontSize: 15, height: 1.1, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_confidence.toStringAsFixed(1)}%',
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -470,55 +496,62 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
   }
 
   Widget _buildPanel() {
-    final color = _isReal ? const Color(0xFF2E9E6D) : const Color(0xFFC62828);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Icon(_isReal ? Icons.check_circle : Icons.cancel, color: color, size: 28),
-            const SizedBox(width: 8),
-            Text(_isReal ? 'NGƯỜI THẬT' : 'GIẢ MẠO', style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 14)),
-            const Spacer(),
-            Text('${_confidence.toStringAsFixed(1)}%', style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 16)),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(_shortDescription, style: const TextStyle(color: Colors.white70, fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis),
-        const Spacer(),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            onPressed: _viewDetails,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF43A047),
-              minimumSize: const Size.fromHeight(32),
-            ).copyWith(overlayColor: WidgetStateProperty.all(Colors.transparent)),
-            child: const Text('Xem chi tiết', style: TextStyle(fontSize: 12, color: Colors.white)),
+    final color = _resultAccentColor;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(_isReal ? Icons.check_circle : Icons.cancel, color: color, size: 28),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _isReal ? noForgeryDetectedLabel : forgeryDetectedLabel,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text('${_confidence.toStringAsFixed(1)}%', style: const TextStyle(color: _resultDescriptionColor, fontWeight: FontWeight.w700, fontSize: 16)),
+            ],
           ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _retry,
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38), minimumSize: const Size.fromHeight(28)),
-                child: const Text('Nhận diện lại', style: TextStyle(fontSize: 11)),
-              ),
+          const SizedBox(height: 6),
+          Text(_shortDescription, style: const TextStyle(color: _resultDescriptionColor, fontSize: 11)),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _viewDetails,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF43A047),
+                minimumSize: const Size.fromHeight(32),
+              ).copyWith(overlayColor: WidgetStateProperty.all(Colors.transparent)),
+              child: const Text('Xem chi tiết', style: TextStyle(fontSize: 12, color: Colors.white)),
             ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: TextButton(
-                onPressed: _close,
-                style: TextButton.styleFrom(foregroundColor: Colors.white70, minimumSize: const Size.fromHeight(28)),
-                child: const Text('Đóng', style: TextStyle(fontSize: 11)),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _retry,
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38), minimumSize: const Size.fromHeight(28)),
+                  child: const Text('Nhận diện lại', style: TextStyle(fontSize: 11)),
+                ),
               ),
-            ),
-          ],
-        ),
-      ],
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextButton(
+                  onPressed: _close,
+                  style: TextButton.styleFrom(foregroundColor: Colors.white70, minimumSize: const Size.fromHeight(28)),
+                  child: const Text('Đóng', style: TextStyle(fontSize: 11)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

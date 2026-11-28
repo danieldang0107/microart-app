@@ -15,13 +15,7 @@ class MainScaffold extends StatefulWidget {
 
 class _MainScaffoldState extends State<MainScaffold> {
   int _currentIndex = 0;
-
-  final List<Widget> _screens = const [
-    RecognitionScreen(),
-    HistoryScreen(),
-    NotificationsScreen(),
-    GuideScreen(),
-  ];
+  int _notificationRefresh = 0;
 
   @override
   void initState() {
@@ -45,9 +39,14 @@ class _MainScaffoldState extends State<MainScaffold> {
     }
   }
 
-  // Nút tròn giữa thanh dưới: đi thẳng tới tab Nhận diện.
+  void _onNavTap(int index) {
+    if (index == 2) setState(() => _notificationRefresh++);
+    TabNavigationController.requestedTabIndex.value = index;
+  }
+
   void _onFabPressed() {
     TabNavigationController.requestedTabIndex.value = 0;
+    TabNavigationController.recognitionStartRequests.value++;
   }
 
   @override
@@ -55,18 +54,23 @@ class _MainScaffoldState extends State<MainScaffold> {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: _screens,
+        children: [
+          const RecognitionScreen(),
+          const HistoryScreen(),
+          NotificationsScreen(refreshRevision: _notificationRefresh),
+          const GuideScreen(),
+        ],
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _onFabPressed,
         elevation: 4,
-        tooltip: 'Nhận diện',
+        tooltip: 'Bắt đầu nhận diện',
         child: const Icon(Icons.shield_outlined, size: 28),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: _BottomNav(
         currentIndex: _currentIndex,
-        onTap: (i) => TabNavigationController.requestedTabIndex.value = i,
+        onTap: _onNavTap,
       ),
     );
   }

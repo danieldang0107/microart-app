@@ -4,6 +4,7 @@ import '../../core/navigation/tab_navigation_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/models/history_entry.dart';
+import '../../core/recognition_labels.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -161,25 +162,32 @@ class _HistoryCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(isReal ? Icons.check_circle : Icons.cancel, size: 14, color: color),
-                      const SizedBox(width: 4),
-                      Text(
-                        isReal ? 'NGƯỜI THẬT' : 'GIẢ MẠO',
-                        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(isReal ? Icons.check_circle : Icons.cancel, size: 14, color: color),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              isReal ? noForgeryDetectedLabel : forgeryDetectedLabel,
+                              style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text('${item.confidence.toStringAsFixed(1)}%',
                     style: theme.textTheme.titleLarge?.copyWith(color: color, fontWeight: FontWeight.w700)),
               ],
@@ -224,25 +232,32 @@ class _HistoryDetailScreen extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(isReal ? Icons.check_circle : Icons.cancel, size: 18, color: color),
-                      const SizedBox(width: 6),
-                      Text(
-                        isReal ? 'NGƯỜI THẬT' : 'GIẢ MẠO',
-                        style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(isReal ? Icons.check_circle : Icons.cancel, size: 18, color: color),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              isReal ? noForgeryDetectedLabel : forgeryDetectedLabel,
+                              style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text('${item.confidence.toStringAsFixed(1)}%',
                     style: theme.textTheme.displayLarge?.copyWith(color: color, fontSize: 28)),
               ],

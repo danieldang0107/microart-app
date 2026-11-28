@@ -4,7 +4,9 @@ import '../../core/database/database_helper.dart';
 import '../../core/models/notification_entry.dart';
 
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key});
+  const NotificationsScreen({super.key, this.refreshRevision = 0});
+
+  final int refreshRevision;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -13,6 +15,7 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<NotificationEntry> _notifs = [];
   bool _loading = true;
+  int _loadVersion = 0;
 
   @override
   void initState() {
@@ -20,9 +23,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     _loadNotifs();
   }
 
+  @override
+  void didUpdateWidget(covariant NotificationsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshRevision != widget.refreshRevision) _loadNotifs();
+  }
+
   Future<void> _loadNotifs() async {
+    final version = ++_loadVersion;
     final data = await DatabaseHelper.instance.getAllNotifications();
-    if (!mounted) return;
+    if (!mounted || version != _loadVersion) return;
     setState(() {
       _notifs = data;
       _loading = false;
