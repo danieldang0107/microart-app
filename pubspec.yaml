@@ -30,3 +30,6 @@ flutter:
     - assets/icons/history.svg
     - assets/icons/notifications.svg
     - assets/icons/guide.svg
+    - assets/icons/home_outline.svg
+    - assets/icons/notifications_outline.svg
+    - assets/icons/guide_outline.svg

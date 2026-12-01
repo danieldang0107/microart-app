@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import '../../core/navigation/tab_navigation_controller.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/models/history_entry.dart';
 import '../../core/recognition_labels.dart';
+import '../../shared/widgets/main_page_header.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -75,7 +75,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Xóa', style: TextStyle(color: AppColors.danger)),
+            child: Text('Xóa', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
           ),
         ],
       ),
@@ -96,41 +96,60 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Lịch sử'),
-        actions: [
-          IconButton(icon: const Icon(Icons.delete_outline), onPressed: _confirmDeleteAll, tooltip: 'Xóa tất cả'),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _items.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.history, size: 56, color: AppColors.textSecondary.withValues(alpha: 0.4)),
-                      const SizedBox(height: 16),
-                      Text('Chưa có lịch sử nào',
-                          style: theme.textTheme.titleMedium?.copyWith(color: AppColors.textSecondary)),
-                      const SizedBox(height: 8),
-                      Text('Kết quả nhận diện sẽ hiển thị tại đây', style: theme.textTheme.bodyMedium),
-                    ],
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final item = _items[index];
-                    return GestureDetector(
-                      onTap: () => _openDetail(item),
-                      child: _HistoryCard(item: item),
-                    );
-                  },
-                ),
+    return CustomScrollView(
+      slivers: [
+        MainPageHeader(
+          title: 'Lịch sử',
+          actions: [
+            IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: _confirmDeleteAll,
+                tooltip: 'Xóa tất cả'),
+          ],
+        ),
+        if (_loading)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_items.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.history,
+                      size: 56,
+                      color: theme.colorScheme.onSurfaceVariant
+                          .withValues(alpha: 0.4)),
+                  const SizedBox(height: 16),
+                  Text('Chưa có lịch sử nào',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                  const SizedBox(height: 8),
+                  Text('Kết quả nhận diện sẽ hiển thị tại đây',
+                      style: theme.textTheme.bodyMedium),
+                ],
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.all(16),
+            sliver: SliverList.separated(
+              itemCount: _items.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final item = _items[index];
+                return GestureDetector(
+                  onTap: () => _openDetail(item),
+                  child: _HistoryCard(item: item),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }
@@ -152,7 +171,7 @@ class _HistoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isReal = item.isReal;
-    final color = isReal ? AppColors.success : AppColors.danger;
+    final color = isReal ? theme.colorScheme.secondary : theme.colorScheme.error;
 
     return Card(
       child: Padding(
@@ -221,7 +240,7 @@ class _HistoryDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isReal = item.isReal;
-    final color = isReal ? AppColors.success : AppColors.danger;
+    final color = isReal ? theme.colorScheme.secondary : theme.colorScheme.error;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Chi tiết phiên nhận diện')),

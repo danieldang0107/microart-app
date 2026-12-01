@@ -22,6 +22,8 @@ class MicroArtApp extends StatelessWidget {
       title: 'MicroAct',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: ThemeMode.system,
       home: const MainScaffold(),
     );
   }
@@ -485,7 +487,11 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
                 const SizedBox(height: 2),
                 Text(
                   '${_confidence.toStringAsFixed(1)}%',
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    color: _isReal ? Colors.white : color,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ],
             ),
@@ -513,7 +519,14 @@ class _RecognitionOverlayState extends State<_RecognitionOverlay> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text('${_confidence.toStringAsFixed(1)}%', style: const TextStyle(color: _resultDescriptionColor, fontWeight: FontWeight.w700, fontSize: 16)),
+              Text(
+                '${_confidence.toStringAsFixed(1)}%',
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),

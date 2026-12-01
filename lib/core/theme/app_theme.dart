@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'app_colors.dart';
 
 class AppTheme {
@@ -18,16 +19,20 @@ class AppTheme {
         isDark ? AppColors.textSecondaryDark : AppColors.textSecondaryLight;
     final divider = isDark ? AppColors.dividerDark : AppColors.dividerLight;
 
-    final colorScheme = ColorScheme(
+    final palette = ColorScheme.fromSeed(
+      seedColor: AppColors.primary,
       brightness: brightness,
-      primary: AppColors.primary,
-      onPrimary: Colors.white,
-      secondary: AppColors.accent,
-      onSecondary: Colors.white,
-      error: AppColors.fake,
-      onError: Colors.white,
+    );
+    final colorScheme = palette.copyWith(
+      primary: isDark ? palette.primary : AppColors.primary,
+      secondary: isDark ? AppColors.accentDark : AppColors.accent,
+      onSecondary: isDark ? bg : Colors.white,
+      error: isDark ? AppColors.fakeDark : AppColors.fake,
+      onError: isDark ? bg : Colors.white,
       surface: surface,
       onSurface: textPrimary,
+      onSurfaceVariant: textSecondary,
+      outlineVariant: divider,
     );
 
     return ThemeData(
@@ -38,10 +43,19 @@ class AppTheme {
       dividerColor: divider,
 
       appBarTheme: AppBarTheme(
-        backgroundColor: isDark ? AppColors.appBarDark : AppColors.primary,
-        foregroundColor: Colors.white,
+        backgroundColor: bg,
+        foregroundColor: textPrimary,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarBrightness: brightness,
+          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarColor: surface,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
+        ),
       ),
 
       // Type scale — giữ Material default (đã theo tỷ lệ hệ thống sẵn),
@@ -54,7 +68,7 @@ class AppTheme {
         ),
         // Label REAL / FAKE
         titleMedium: TextStyle(
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w500,
           color: textPrimary,
         ),
         // Nội dung mô tả (description từ API)
@@ -88,8 +102,8 @@ class AppTheme {
 
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primary,
-          foregroundColor: Colors.white,
+          backgroundColor: colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
           ),
@@ -98,12 +112,6 @@ class AppTheme {
             vertical: AppSpacing.md,
           ),
         ),
-      ),
-
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
-        shape: CircleBorder(),
       ),
 
       cardTheme: CardThemeData(
@@ -122,9 +130,10 @@ class AppTheme {
         ),
       ),
 
-      bottomAppBarTheme: BottomAppBarThemeData(
-        color: surface,
-        elevation: 4,
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        height: 72,
+        indicatorColor: colorScheme.secondaryContainer,
       ),
     );
   }

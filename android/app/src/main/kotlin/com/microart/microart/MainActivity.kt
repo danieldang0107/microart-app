@@ -31,12 +31,13 @@ class MainActivity : FlutterActivity() {
                     "extractPreviewFrames" -> {
                         val path = call.argument<String>("path")
                         val startMs = call.argument<Number>("startMs")?.toLong()
-                        if (path == null || startMs == null || startMs < 0) {
-                            result.error("invalid_preview", "Missing video path or start time", null)
+                        val frameCount = call.argument<Number>("frameCount")?.toInt() ?: 3
+                        if (path == null || startMs == null || startMs < 0 || (frameCount != 3 && frameCount != 10)) {
+                            result.error("invalid_preview", "Invalid preview path, start time, or frame count", null)
                         } else {
                             Thread {
                                 try {
-                                    val frames = extractPreviewFrames(path, startMs)
+                                    val frames = extractPreviewFrames(path, startMs, frameCount)
                                     runOnUiThread { result.success(frames) }
                                 } catch (error: Exception) {
                                     runOnUiThread { result.error("preview_failed", error.message, null) }
@@ -48,15 +49,17 @@ class MainActivity : FlutterActivity() {
                 }
             }
     }
-    private fun extractPreviewFrames(path: String, startMs: Long): List<ByteArray> {
+    private fun extractPreviewFrames(path: String, startMs: Long, frameCount: Int): List<ByteArray> {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(path)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: error("Unknown video duration")
-            return listOf(4000L, 5000L, 6000L).map { offset ->
+            val offsets = if (frameCount == 3) listOf(4000L, 5000L, 6000L)
+                          else List(frameCount) { index -> 500L + 1000L * index }
+            require(startMs + offsets.last() < durationMs) { "Video is too short for preview" }
+            return offsets.map { offset ->
                 val frameMs = startMs + offset
-                require(frameMs < durationMs) { "Video is too short for preview" }
                 val bitmap = retriever.getFrameAtTime(
                     frameMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST
                 ) ?: error("Could not extract preview")

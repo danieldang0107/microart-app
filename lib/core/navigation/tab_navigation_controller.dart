@@ -11,8 +11,6 @@ class TabNavigationController {
   /// hướng từ overlay đều ghi vào đây, MainScaffold chỉ lắng nghe.
   static final ValueNotifier<int> requestedTabIndex = ValueNotifier<int>(0);
 
-  static final ValueNotifier<int> recognitionStartRequests = ValueNotifier<int>(0);
-
   /// id của phiên History cần tự mở chi tiết ngay khi vào tab Lịch sử
   /// (đặt bởi RecognitionScreen khi overlay báo 'view_details').
   /// HistoryScreen đọc xong tự set về null để không mở lặp lại.

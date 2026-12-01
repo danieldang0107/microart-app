@@ -69,6 +69,7 @@ void main() {
       expect(title.softWrap, isFalse);
       expect(title.style?.fontSize, 15);
       expect(score.style?.fontSize, 14);
+      expect(score.style?.color, isReal ? Colors.white : title.style?.color);
 
       await tester.tap(find.text(compactLabel));
       await tester.pumpAndSettle();
@@ -80,7 +81,8 @@ void main() {
       final expandedScore = tester.widget<Text>(find.text('100.0%'));
       final description = tester.widget<Text>(find.text(note));
       expect(expandedTitle.style?.color, title.style?.color);
-      expect(expandedScore.style?.color, description.style?.color);
+      expect(expandedScore.style?.color, expandedTitle.style?.color);
+      expect(description.style?.color, Colors.white70);
     });
   }
 }

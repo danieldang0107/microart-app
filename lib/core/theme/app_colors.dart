@@ -8,10 +8,12 @@ class AppColors {
   // Brand
   static const Color primary = Color(0xFF1A237E); // navy
   static const Color accent = Color(0xFF2E9E6D); // emerald dịu — FAB + trạng thái sẵn sàng + REAL
+  static const Color accentDark = Color(0xFF88D9AE);
 
   // Semantic — kết quả nhận diện
   static const Color real = accent;
   static const Color fake = Color(0xFFC62828);
+  static const Color fakeDark = Color(0xFFFFB4AB);
 
   // Nền
   static const Color bgLight = Color(0xFFFAFAFA);

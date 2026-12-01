@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moinsen_screen_recording/moinsen_screen_recording.dart';
 import 'package:video_compress/video_compress.dart';
 import '../../core/navigation/tab_navigation_controller.dart';
-import '../../core/theme/app_colors.dart';
+import '../../shared/widgets/main_page_header.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/models/history_entry.dart';
 import '../../core/models/notification_entry.dart';
@@ -62,7 +62,6 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    TabNavigationController.recognitionStartRequests.addListener(_beginRecognition);
     _refreshOverlayPermission();
     _resetStaleOverlayState();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 400), (t) => _checkPending());
@@ -92,7 +91,6 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    TabNavigationController.recognitionStartRequests.removeListener(_beginRecognition);
     _pollTimer?.cancel();
     super.dispose();
   }
@@ -189,7 +187,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
 
   // Gọi 1 request rỗng để máy chủ khởi động trước (khởi động lạnh mất ~13s) — chạy ngầm trong lúc
   // người dùng cấp quyền và phóng to cuộc gọi, nên khi video được gửi lên thì máy chủ đã sẵn sàng.
-  Future<bool?> _warmUpServer() async {
+  Future<int?> _warmUpServer() async {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
@@ -204,7 +202,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       await resp.drain();
       _log('[MicroArt] đã đánh thức máy chủ');
       if (resp.statusCode != HttpStatus.ok) return null;
-      return resp.headers.value('x-microact-preview') == 'jpeg-456';
+      if (resp.headers.value('x-microact-preview') != 'jpeg-456') return 0;
+      return resp.headers.value('x-microact-preview-frames') == '10' ? 10 : 3;
     } catch (e) {
       _log('[MicroArt] đánh thức máy chủ không được (bỏ qua): $e');
       return null;
@@ -282,7 +281,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
         await prefs.setDouble('screen_h_dp', screenH);
       }
 
-      final previewMode = _warmUpServer().timeout(
+      final previewFrameCount = _warmUpServer().timeout(
         const Duration(seconds: 8),
         onTimeout: () => null,
       );
@@ -325,7 +324,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       await _moveAppToBackground();
 
       // Bước 3: chờ ✓ -> ghi đủ thời lượng -> dừng -> gửi server.
-      await _runSession(recStartMs, previewMode);
+      await _runSession(recStartMs, previewFrameCount);
     } catch (e) {
       _log('[MicroArt] _startRecognition LỖI: $e');
       _showSnack('Lỗi: $e');
@@ -359,7 +358,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     _log('[MicroArt] CẢNH BÁO: không đặt được vị trí khung ban đầu sau 12 lần thử');
   }
 
-  Future<void> _runSession(int recStartMs, Future<bool?> previewMode) async {
+  Future<void> _runSession(int recStartMs, Future<int?> previewFrameCount) async {
     final prefs = await SharedPreferences.getInstance();
 
     int? confirmMs;
@@ -431,23 +430,22 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     if (videoPath == null || videoPath.isEmpty) {
       outcome = {'error': 'Không lấy được video đã ghi. Hãy thử lại.'};
     } else {
-      var previewOnly = await previewMode;
-      if (previewOnly == null && _firebaseDatabase.isNotEmpty) {
-        previewOnly = await _warmUpServer().timeout(
+      var frameCount = await previewFrameCount;
+      if (frameCount == null && _firebaseDatabase.isNotEmpty) {
+        frameCount = await _warmUpServer().timeout(
           const Duration(seconds: 5),
           onTimeout: () => null,
         );
       }
-      if (previewOnly == null && _firebaseDatabase.isNotEmpty) {
+      if (frameCount == null && _firebaseDatabase.isNotEmpty) {
         outcome = {'error': 'Chưa kiểm tra được chế độ máy chủ. Hãy thử lại.'};
       } else {
-        final sendPreviews = previewOnly == true;
-        final prepared = sendPreviews
+        final prepared = (frameCount ?? 0) > 0
             ? _Prepared(videoPath, trimStartSec, false)
             : await _prepareUpload(videoPath, trimStartSec);
         outcome = await _analyze(
           prepared.path, prepared.trimSec, zone, screenW, screenH,
-          previewOnly: sendPreviews,
+          previewFrameCount: frameCount ?? 0,
         );
         if (prepared.isTemp) {
           await _deleteQuietly(prepared.path);
@@ -596,23 +594,27 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   // hoặc {'error': '...'}.
   Future<Map<String, dynamic>> _analyze(
       String videoPath, double trimStartSec, Map<String, dynamic>? zone, double screenW, double screenH,
-      {required bool previewOnly}) async {
+      {required int previewFrameCount}) async {
     HttpClient? client;
     try {
       final payload = <String, dynamic>{};
       int? videoLength;
-      if (previewOnly) {
+      if (previewFrameCount > 0) {
         List<Uint8List>? frames;
         try {
           frames = await _nativeChannel.invokeListMethod<Uint8List>(
             'extractPreviewFrames',
-            {'path': videoPath, 'startMs': (trimStartSec * 1000).round().clamp(0, 600000)},
-          ).timeout(const Duration(seconds: 10));
+            {
+              'path': videoPath,
+              'startMs': (trimStartSec * 1000).round().clamp(0, 600000),
+              'frameCount': previewFrameCount,
+            },
+          ).timeout(const Duration(seconds: 20));
         } catch (e) {
           _log('[MicroArt] Lỗi trích ảnh xem trước: $e');
         }
-        if (frames == null || frames.length != 3) {
-          return {'error': 'Không lấy được 3 ảnh xem trước. Hãy ghi lại và thử lại.'};
+        if (frames == null || frames.length != previewFrameCount) {
+          return {'error': 'Không lấy được $previewFrameCount ảnh xem trước. Hãy ghi lại và thử lại.'};
         }
         payload['frames_base64'] = frames.map(base64Encode).toList();
       } else {
@@ -667,7 +669,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       return {'error': 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'};
     } catch (e) {
       _log('[MicroArt] LỖI khi phân tích: $e');
-      return {'error': previewOnly
+      return {'error': previewFrameCount > 0
           ? 'Có lỗi khi gửi ảnh xem trước lên máy chủ.'
           : 'Có lỗi khi gửi video lên máy chủ.'};
     } finally {
@@ -747,88 +749,106 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Nhận diện'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.info_outline),
-            onPressed: () => TabNavigationController.requestedTabIndex.value = 3, // 3 = tab Hướng dẫn
-            tooltip: 'Hướng dẫn',
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppColors.navy.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.navy.withValues(alpha: 0.15)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: const BoxDecoration(color: AppColors.green, shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 8),
-                        Text('Sẵn sàng',
-                            style: theme.textTheme.labelSmall?.copyWith(color: AppColors.green, fontWeight: FontWeight.w600, fontSize: 12)),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text('Bắt đầu nhận diện', style: theme.textTheme.headlineMedium),
-                    const SizedBox(height: 6),
-                    Text('Đang trong cuộc gọi video, nhấn nút bên dưới để kiểm tra người bên kia có phải người thật không.',
-                        style: theme.textTheme.bodyMedium),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-              Text('Các bước thực hiện', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 16),
-              const _StepItem(number: 1, text: 'Đang trong cuộc gọi video (Zalo, Messenger...), thoát ra màn hình chính để mở MicroAct'),
-              const _StepItem(number: 2, text: 'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình'),
-              const _StepItem(number: 3, text: 'Quay lại cuộc gọi, bấm vào cửa sổ cuộc gọi nhỏ để phóng to toàn màn hình'),
-              const _StepItem(number: 4, text: 'Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN (camera của bạn trong cuộc gọi), rồi bấm ✓'),
-              const _StepItem(number: 5, text: 'KHÔNG chạm vào màn hình, chờ ~10 giây để nhận kết quả'),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _overlayGranted == true ? _beginRecognition : null,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                  label: const Text('Bắt đầu nhận diện'),
-                  style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-                ),
-              ),
-              if (_overlayGranted == false) ...[
-                const SizedBox(height: 12),
-                SizedBox(
+    final colors = theme.colorScheme;
+    return CustomScrollView(
+      slivers: [
+        const MainPageHeader(title: 'Nhận diện'),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
                   width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _requestOverlayPermission,
-                    icon: const Icon(Icons.lock_open_rounded, size: 20),
-                    label: const Text('Cấp quyền để ứng dụng hoạt động'),
-                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: colors.primary.withValues(alpha: 0.15)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                                color: colors.secondary,
+                                shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('Sẵn sàng',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.secondary, fontSize: 12)),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text('Bắt đầu nhận diện',
+                          style: theme.textTheme.headlineMedium),
+                      const SizedBox(height: 6),
+                      Text(
+                          'Đang trong cuộc gọi video, nhấn nút bên dưới để kiểm tra người bên kia có phải người thật không.',
+                          style: theme.textTheme.bodyMedium),
+                    ],
                   ),
                 ),
+                const SizedBox(height: 32),
+                Text('Các bước thực hiện', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 16),
+                const _StepItem(
+                    number: 1,
+                    text:
+                        'Đang trong cuộc gọi video (Zalo, Messenger...), thoát ra màn hình chính để mở MicroAct'),
+                const _StepItem(
+                    number: 2,
+                    text:
+                        'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình'),
+                const _StepItem(
+                    number: 3,
+                    text:
+                        'Quay lại cuộc gọi, bấm vào cửa sổ cuộc gọi nhỏ để phóng to toàn màn hình'),
+                const _StepItem(
+                    number: 4,
+                    text:
+                        'Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN (camera của bạn trong cuộc gọi), rồi bấm ✓'),
+                const _StepItem(
+                    number: 5,
+                    text:
+                        'KHÔNG chạm vào màn hình, chờ lấy dữ liệu và chạy phân tích để nhận kết quả'),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        _overlayGranted == true ? _beginRecognition : null,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                    label: const Text('Bắt đầu nhận diện'),
+                    style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16)),
+                  ),
+                ),
+                if (_overlayGranted == false) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _requestOverlayPermission,
+                      icon: const Icon(Icons.lock_open_rounded, size: 20),
+                      label: const Text('Cấp quyền để ứng dụng hoạt động'),
+                      style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14)),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
               ],
-              const SizedBox(height: 12),
-            ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -851,11 +871,20 @@ class _StepItem extends StatelessWidget {
             width: 28,
             height: 28,
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: AppColors.navy, borderRadius: BorderRadius.circular(8)),
-            child: Text('$number', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+            decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(8)),
+            child: Text('$number',
+                style: TextStyle(
+                    color: theme.colorScheme.onPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
           ),
           const SizedBox(width: 12),
-          Expanded(child: Padding(padding: const EdgeInsets.only(top: 4), child: Text(text, style: theme.textTheme.bodyLarge))),
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(text, style: theme.textTheme.bodyLarge))),
         ],
       ),
     );
