@@ -47,5 +47,6 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Locally provisioned package containing the laptop access code.
+# Locally provisioned IPA can contain a laptop access code.
+MicroAct-iOS.ipa
 MicroAct-iOS-Laptop.ipa

@@ -1,4 +1,4 @@
-"""Create a private IPA with this Windows laptop's MicroAct access code."""
+"""Configure the downloaded MicroAct IPA in place before signing it."""
 
 import argparse
 from copy import copy
@@ -7,25 +7,35 @@ import os
 from pathlib import Path
 import re
 import shutil
+from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
 
 CODE_ASSET = (
     "Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/ios_laptop_code.txt"
 )
+CODE_PATTERN = re.compile(r"[a-fA-F0-9]{16,64}")
 
 
-def provision_ipa(source: Path, destination: Path, code: str) -> None:
-    if not re.fullmatch(r"[a-fA-F0-9]{16,64}", code):
+def provision_ipa(ipa: Path, code: str) -> bool:
+    if not isinstance(code, str) or not CODE_PATTERN.fullmatch(code):
         raise ValueError("The local MicroAct laptop code has an unexpected format.")
-    with ZipFile(source) as original:
-        if original.namelist().count(CODE_ASSET) != 1:
-            raise ValueError("This IPA does not contain the laptop configuration asset. Download the new build.")
-        if original.read(CODE_ASSET).strip() != b"unconfigured":
-            raise ValueError("Use the original IPA downloaded from GitHub Actions.")
 
-        with destination.open("xb") as output:
-            try:
+    temp_path = None
+    try:
+        with ZipFile(ipa) as original:
+            if original.namelist().count(CODE_ASSET) != 1:
+                raise ValueError(
+                    "This IPA predates automatic server switching. Download the new build first."
+                )
+            existing = original.read(CODE_ASSET).decode("ascii").strip()
+            if existing == code:
+                return False
+            if existing != "unconfigured" and not CODE_PATTERN.fullmatch(existing):
+                raise ValueError("The IPA's laptop configuration is invalid.")
+
+            with NamedTemporaryFile(dir=ipa.parent, suffix=".tmp", delete=False) as output:
+                temp_path = Path(output.name)
                 with ZipFile(output, "w") as provisioned:
                     provisioned.comment = original.comment
                     for member in original.infolist():
@@ -35,25 +45,26 @@ def provision_ipa(source: Path, destination: Path, code: str) -> None:
                             else:
                                 with original.open(member) as data:
                                     shutil.copyfileobj(data, target)
-            except BaseException:
-                output.close()
-                destination.unlink(missing_ok=True)
-                raise
+
+        os.replace(temp_path, ipa)
+        return True
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ipa", type=Path, help="Unsigned IPA from GitHub Actions")
-    parser.add_argument("--output", type=Path, help="Destination for the private IPA")
     args = parser.parse_args()
     config_path = Path(os.environ["LOCALAPPDATA"]) / "MicroAct" / "demo-build.json"
-    destination = args.output or args.ipa.with_name("MicroAct-iOS-Laptop.ipa")
     try:
         code = json.loads(config_path.read_text(encoding="utf-8"))["MICROACT_DEMO_CODE"]
-        provision_ipa(args.ipa, destination, code)
+        changed = provision_ipa(args.ipa, code)
     except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
         parser.exit(1, f"MicroAct: {error}\n")
-    print(f"Private IPA ready for Sideloadly: {destination.resolve()}")
+    status = "Updated" if changed else "Already configured"
+    print(f"{status}: {args.ipa.resolve()}")
 
 
 if __name__ == "__main__":
