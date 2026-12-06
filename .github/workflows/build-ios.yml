@@ -1,0 +1,45 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ios]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Check out the iOS branch
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.3'
+
+      - name: Build for iPhone without signing
+        run: flutter build ios --release --no-codesign
+
+      - name: Package the IPA
+        shell: bash
+        run: |
+          app="build/ios/iphoneos/Runner.app"
+          test -x "$app/Runner"
+          xcrun lipo -verify_arch arm64 "$app/Runner"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto "$app" "$RUNNER_TEMP/Payload/Runner.app"
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/Payload" "$GITHUB_WORKSPACE/MicroAct-iOS.ipa"
+          unzip -tq MicroAct-iOS.ipa
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: MicroAct-iOS
+          path: MicroAct-iOS.ipa
+          if-no-files-found: error
+          compression-level: 0
