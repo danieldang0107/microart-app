@@ -172,15 +172,22 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       builder: (ctx) => AlertDialog(
         scrollable: true,
         title: const Text('Lưu ý khi nhận diện'),
-        content: const Text(
-          '• Sau khi bấm ✓, KHÔNG chạm vào màn hình trong khoảng 10 giây. Một số app (như Messenger) '
-          'có thể đổi vị trí hai khuôn mặt khi bạn chạm.\n\n'
-          '• Khung xanh phải che đúng MẶT CỦA BẠN (ô nhỏ của bạn trong cuộc gọi). Hệ thống sẽ không '
-          'phân tích vùng đó.\n\n'
-          '• Bên kia chỉ nên có 1 người.\n\n'
-          '• App ghi khoảng 10 giây màn hình. Dữ liệu ghi cần cho lượt kiểm tra được gửi lên máy chủ. '
-          'Hãy xin phép người bên kia trước khi kiểm tra.',
-        ),
+        content: _usesVideoPicker
+            ? const Text(
+                '• Ghi màn hình cuộc gọi khoảng 10 giây, rồi chọn đoạn ghi trong Ảnh.\n\n'
+                '• Khoanh ô camera của bạn trên ảnh xem trước để MicroAct bỏ qua khuôn mặt của bạn.\n\n'
+                '• Video đã chọn sẽ được gửi lên máy chủ để phân tích. '
+                'Hãy xin phép người bên kia trước khi kiểm tra.',
+              )
+            : const Text(
+                '• Sau khi bấm ✓, KHÔNG chạm vào màn hình trong khoảng 10 giây. Một số app (như Messenger) '
+                'có thể đổi vị trí hai khuôn mặt khi bạn chạm.\n\n'
+                '• Khung xanh phải che đúng MẶT CỦA BẠN (ô nhỏ của bạn trong cuộc gọi). Hệ thống sẽ không '
+                'phân tích vùng đó.\n\n'
+                '• Bên kia chỉ nên có 1 người.\n\n'
+                '• App ghi khoảng 10 giây màn hình. Dữ liệu ghi cần cho lượt kiểm tra được gửi lên máy chủ. '
+                'Hãy xin phép người bên kia trước khi kiểm tra.',
+              ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
           ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Đã hiểu, tiếp tục')),
@@ -255,6 +262,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     setState(() => _busy = true);
     ImportedVideo? video;
     try {
+      if (!await _askWarning() || !mounted) return;
       final pickedVideo = await pickAnalysisVideo();
       if (pickedVideo == null) return;
       video = pickedVideo;

@@ -8,7 +8,8 @@ import 'package:microart/features/recognition/recognition_screen.dart';
 import 'package:microart/features/recognition/video_exclusion_screen.dart';
 
 void main() {
-  testWidgets('iPhone recognition opens Photos without the overlay plugin',
+  testWidgets(
+      'iPhone recognition asks first, then opens Photos without the overlay plugin',
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     const overlay = MethodChannel('x-slayer/overlay_channel');
@@ -33,6 +34,18 @@ void main() {
       expect(tester.widget<ElevatedButton>(start).onPressed, isNotNull);
       expect(find.byType(OutlinedButton), findsNothing);
       await tester.tap(start);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Lưu ý khi nhận diện'), findsOneWidget);
+      expect(pickerCalls, isEmpty);
+      await tester.tap(find.text('Hủy'));
+      await tester.pumpAndSettle();
+      expect(pickerCalls, isEmpty);
+
+      await tester.tap(start);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Đã hiểu, tiếp tục'));
       await tester.pumpAndSettle();
       expect(overlayCalls, isEmpty);
       expect(pickerCalls, ['pickVideo']);
