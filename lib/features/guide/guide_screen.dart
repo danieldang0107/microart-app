@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import '../../shared/widgets/main_page_header.dart';
 
@@ -7,6 +8,7 @@ class GuideScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final usesVideoPicker = defaultTargetPlatform == TargetPlatform.iOS;
 
     return CustomScrollView(
       slivers: [
@@ -17,37 +19,57 @@ class GuideScreen extends StatelessWidget {
             children: [
               Text('Cách sử dụng', style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
-              const _GuideSection(
-                icon: Icons.videocam_outlined,
-                title: 'Bước 1 — Đang gọi video',
-                body:
-                    'Gọi video với người cần kiểm tra trên Zalo, Messenger... như bình thường, '
-                    'rồi thoát ra màn hình chính để mở MicroAct.',
-              ),
-              const SizedBox(height: 10),
-              const _GuideSection(
-                icon: Icons.touch_app_outlined,
-                title: 'Bước 2 — Bắt đầu nhận diện',
-                body:
-                    'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình. '
-                    'Lần đầu, app còn xin quyền hiển thị trên các ứng dụng khác.',
-              ),
-              const SizedBox(height: 10),
-              const _GuideSection(
-                icon: Icons.face_outlined,
-                title: 'Bước 3 — Che mặt của bạn',
-                body:
-                    'Quay lại cuộc gọi, phóng to cuộc gọi toàn màn hình. Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN '
-                    '(camera của bạn trong cuộc gọi), rồi bấm ✓. Hệ thống bỏ qua vùng này và chỉ kiểm tra '
-                    'khuôn mặt còn lại.',
-              ),
-              const SizedBox(height: 10),
-              const _GuideSection(
-                icon: Icons.analytics_outlined,
-                title: 'Bước 4 — Giữ yên khoảng 10 giây',
-                body:
-                    'KHÔNG chạm vào màn hình trong quá trình đếm ngược. Kết quả và điểm phần trăm hiển thị trong bong bóng. Bấm "Xem chi tiết" để xem lại trong mục Lịch sử.',
-              ),
+              if (usesVideoPicker) ...[
+                const _GuideSection(
+                  icon: Icons.videocam_outlined,
+                  title: 'Bước 1 — Ghi màn hình cuộc gọi',
+                  body: 'Trong cuộc gọi video, mở Trung tâm điều khiển và bật Ghi màn hình. Ghi khoảng 10 giây rồi dừng.',
+                ),
+                const SizedBox(height: 10),
+                const _GuideSection(
+                  icon: Icons.touch_app_outlined,
+                  title: 'Bước 2 — Chọn video',
+                  body: 'Mở MicroAct, nhấn “Bắt đầu nhận diện” rồi chọn video vừa ghi trong Ảnh.',
+                ),
+                const SizedBox(height: 10),
+                const _GuideSection(
+                  icon: Icons.face_outlined,
+                  title: 'Bước 3 — Khoanh ô camera của bạn',
+                  body: 'Kéo một khung quanh ô camera của bạn trên ảnh xem trước rồi nhấn “Gửi phân tích”. Kết quả hiện trong MicroAct và được lưu trong Lịch sử.',
+                ),
+              ] else ...[
+                const _GuideSection(
+                  icon: Icons.videocam_outlined,
+                  title: 'Bước 1 — Đang gọi video',
+                  body:
+                      'Gọi video với người cần kiểm tra trên Zalo, Messenger... như bình thường, '
+                      'rồi thoát ra màn hình chính để mở MicroAct.',
+                ),
+                const SizedBox(height: 10),
+                const _GuideSection(
+                  icon: Icons.touch_app_outlined,
+                  title: 'Bước 2 — Bắt đầu nhận diện',
+                  body:
+                      'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình. '
+                      'Lần đầu, app còn xin quyền hiển thị trên các ứng dụng khác.',
+                ),
+                const SizedBox(height: 10),
+                const _GuideSection(
+                  icon: Icons.face_outlined,
+                  title: 'Bước 3 — Che mặt của bạn',
+                  body:
+                      'Quay lại cuộc gọi, phóng to cuộc gọi toàn màn hình. Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN '
+                      '(camera của bạn trong cuộc gọi), rồi bấm ✓. Hệ thống bỏ qua vùng này và chỉ kiểm tra '
+                      'khuôn mặt còn lại.',
+                ),
+                const SizedBox(height: 10),
+                const _GuideSection(
+                  icon: Icons.analytics_outlined,
+                  title: 'Bước 4 — Giữ yên khoảng 10 giây',
+                  body:
+                      'KHÔNG chạm vào màn hình trong quá trình đếm ngược. Kết quả và điểm phần trăm hiển thị trong bong bóng. Bấm "Xem chi tiết" để xem lại trong mục Lịch sử.',
+                ),
+              ],
               const SizedBox(height: 28),
               Text('Lưu ý', style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
@@ -61,11 +83,12 @@ class GuideScreen extends StatelessWidget {
                     '1 người, mặt rõ và đủ sáng.',
               ),
               const SizedBox(height: 10),
-              const _GuideSection(
+              _GuideSection(
                 icon: Icons.lock_outline,
                 title: 'Quyền riêng tư',
-                body:
-                    'MicroAct gửi đoạn video 10 giây vừa ghi lên máy chủ để phân tích. Video chỉ dùng tạm: '
+                body: usesVideoPicker
+                    ? 'MicroAct gửi tối đa 10 giây hình ảnh từ video bạn chọn lên máy chủ. Bản sao dùng để phân tích được xóa sau khi dùng. Video gốc vẫn nằm trong Ảnh.'
+                    : 'MicroAct gửi đoạn video 10 giây vừa ghi lên máy chủ để phân tích. Video chỉ dùng tạm: '
                     'được xoá khỏi máy sau khi gửi và máy chủ cũng xoá sau khi phân tích. Ứng dụng không lưu '
                     'ảnh hay video nào; chỉ kết quả (thật/giả, độ chính xác, mô tả, thời gian) được lưu trong Lịch sử.',
               ),

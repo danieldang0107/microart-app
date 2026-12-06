@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -15,6 +15,8 @@ import '../../core/models/history_entry.dart';
 import '../../core/models/notification_entry.dart';
 import '../../core/recognition_labels.dart';
 import 'firebase_endpoint.dart';
+import 'ios_video.dart';
+import 'video_exclusion_screen.dart';
 
 // Log chỉ in khi chạy bản debug (flutter run), hoặc khi build kèm --dart-define=MICROART_LOG=true.
 // Bản release bình thường KHÔNG in gì ra logcat (tránh lộ tên tệp, đường dẫn).
@@ -34,6 +36,7 @@ class RecognitionScreen extends StatefulWidget {
 class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindingObserver {
   Timer? _pollTimer;
   bool _busy = false;
+  bool get _usesVideoPicker => defaultTargetPlatform == TargetPlatform.iOS;
   // Quyền "hiển thị trên ứng dụng khác" (overlay). null = đang kiểm tra; false = chưa cấp -> hiện nút Cấp quyền, khoá nút Nhận diện.
   bool? _overlayGranted;
 
@@ -61,6 +64,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   @override
   void initState() {
     super.initState();
+    if (_usesVideoPicker) return;
     WidgetsBinding.instance.addObserver(this);
     _refreshOverlayPermission();
     _resetStaleOverlayState();
@@ -228,7 +232,89 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   }
 
   void _beginRecognition() {
-    unawaited(_startRecognition(showWarning: true));
+    if (_usesVideoPicker) {
+      unawaited(_startVideoAnalysis());
+    } else {
+      unawaited(_startRecognition(showWarning: true));
+    }
+  }
+
+  Future<void> _startVideoAnalysis() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    ImportedVideo? video;
+    try {
+      final pickedVideo = await pickAnalysisVideo();
+      if (pickedVideo == null) return;
+      video = pickedVideo;
+      if (!mounted) return;
+      final exclusion = await Navigator.of(context).push<VideoExclusion>(
+        MaterialPageRoute(
+          builder: (_) => VideoExclusionScreen(
+            thumbnail: pickedVideo.thumbnail,
+            videoSize: Size(pickedVideo.width, pickedVideo.height),
+          ),
+        ),
+      );
+      if (exclusion == null || !mounted) return;
+
+      // The CI IPA has no laptop code, so it uses the existing Modal endpoint.
+      if (_demoCode.isNotEmpty && _firebaseDatabase.isNotEmpty) {
+        if (!await _prepareLaptopEndpoint()) return;
+        final frames = await _warmUpServer();
+        if (!mounted) return;
+        if (frames != 0) {
+          _showSnack(frames == null
+              ? 'Chưa kết nối được máy chủ laptop. Hãy thử lại.'
+              : 'Chuyển máy chủ laptop sang phân tích tự động (phím A) rồi thử lại.');
+          return;
+        }
+      }
+      final outcome = await _analyze(
+        pickedVideo.path, 0, null, 0, 0,
+        previewFrameCount: 0,
+        exclusionInVideo: exclusion.bounds,
+      );
+      if (!mounted) return;
+      final error = outcome['error'];
+      if (error is String) {
+        _showSnack(error);
+        return;
+      }
+
+      final historyId = await _saveOutcome(outcome);
+      if (!mounted) return;
+      final isReal = outcome['isReal'] as bool;
+      final confidence = outcome['confidence'] as double;
+      final label = isReal ? noForgeryDetectedLabel : forgeryDetectedLabel;
+      final showHistory = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(label),
+          content: Text('${confidence.toStringAsFixed(1)}%\n\n${outcome['description']}'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Đóng'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Xem chi tiết'),
+            ),
+          ],
+        ),
+      );
+      if (showHistory == true && mounted) {
+        TabNavigationController.requestedTabIndex.value = 1;
+        TabNavigationController.pendingHistoryDetailId.value = historyId;
+      }
+    } catch (error) {
+      _log('[MicroArt] Lỗi xử lý video trên iOS: $error');
+      if (mounted) _showSnack('Không xử lý được video. Hãy thử lại.');
+    } finally {
+      if (video != null) await deleteVideoCopy(video.path);
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _startRecognition({bool showWarning = false}) async {
@@ -594,7 +680,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   // hoặc {'error': '...'}.
   Future<Map<String, dynamic>> _analyze(
       String videoPath, double trimStartSec, Map<String, dynamic>? zone, double screenW, double screenH,
-      {required int previewFrameCount}) async {
+      {required int previewFrameCount, Rect? exclusionInVideo}) async {
     HttpClient? client;
     try {
       final payload = <String, dynamic>{};
@@ -623,7 +709,14 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
         payload['video_base64'] = base64Encode(bytes);
         payload['trim_start_sec'] = trimStartSec < 0 ? 0.0 : trimStartSec;
       }
-      if (zone != null) {
+      if (exclusionInVideo != null) {
+        payload['exclude_bbox_pct'] = {
+          'x': exclusionInVideo.left,
+          'y': exclusionInVideo.top,
+          'w': exclusionInVideo.width,
+          'h': exclusionInVideo.height,
+        };
+      } else if (zone != null) {
         payload['exclude_zone_dp'] = {
           'left': zone['left'],
           'top': zone['top'],
@@ -640,7 +733,9 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       final sw = Stopwatch()..start();
       final req = await client.postUrl(_serverUri);
       req.followRedirects = false;
-      if (_firebaseDatabase.isNotEmpty) req.headers.set('X-MicroAct-Code', _demoCode);
+      if (_firebaseDatabase.isNotEmpty && _demoCode.isNotEmpty) {
+        req.headers.set('X-MicroAct-Code', _demoCode);
+      }
       req.headers.contentType = ContentType.json;
       req.contentLength = body.length;
       req.add(body);
@@ -718,32 +813,33 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       return;
     }
 
-    final bool isReal = outcome['isReal'] as bool;
-    final double confidence = outcome['confidence'] as double;
-    final String description = outcome['description'] as String;
-    final String shortDescription = (outcome['shortDescription'] as String?) ?? description;
+    final historyId = await _saveOutcome(outcome);
+    await prefs.setString('pending_result', jsonEncode({
+      ...outcome,
+      'shortDescription': outcome['shortDescription'] ?? outcome['description'],
+      'historyId': historyId,
+    }));
+    _log('[MicroArt] đã ghi pending_result vào SharedPreferences (historyId=$historyId)');
+  }
 
+  Future<int> _saveOutcome(Map<String, dynamic> outcome) async {
+    final isReal = outcome['isReal'] as bool;
+    final confidence = outcome['confidence'] as double;
+    final description = outcome['description'] as String;
+    final timestamp = DateTime.now();
     final historyId = await DatabaseHelper.instance.insertHistory(HistoryEntry(
       result: isReal ? 'REAL' : 'FAKE',
       confidence: confidence,
       description: description,
-      timestamp: DateTime.now(),
+      timestamp: timestamp,
     ));
     final resultLabel = isReal ? noForgeryDetectedLabel : forgeryDetectedLabel;
     await DatabaseHelper.instance.insertNotification(NotificationEntry(
       title: isReal ? 'Nhận diện hoàn tất' : 'Cảnh báo',
       body: '$resultLabel — ${confidence.toStringAsFixed(1)}%',
-      timestamp: DateTime.now(),
+      timestamp: timestamp,
     ));
-
-    await prefs.setString('pending_result', jsonEncode({
-      'isReal': isReal,
-      'confidence': confidence,
-      'description': description,
-      'shortDescription': shortDescription,
-      'historyId': historyId,
-    }));
-    _log('[MicroArt] đã ghi pending_result vào SharedPreferences (historyId=$historyId)');
+    return historyId;
   }
 
   @override
@@ -791,7 +887,9 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
                           style: theme.textTheme.headlineMedium),
                       const SizedBox(height: 6),
                       Text(
-                          'Đang trong cuộc gọi video, nhấn nút bên dưới để kiểm tra người bên kia có phải người thật không.',
+                          _usesVideoPicker
+                              ? 'Chọn một đoạn ghi màn hình cuộc gọi để kiểm tra khuôn mặt người bên kia.'
+                              : 'Đang trong cuộc gọi video, nhấn nút bên dưới để kiểm tra người bên kia có phải người thật không.',
                           style: theme.textTheme.bodyMedium),
                     ],
                   ),
@@ -799,38 +897,61 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
                 const SizedBox(height: 32),
                 Text('Các bước thực hiện', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 16),
-                const _StepItem(
+                if (_usesVideoPicker) ...[
+                  const _StepItem(
                     number: 1,
-                    text:
-                        'Đang trong cuộc gọi video (Zalo, Messenger...), thoát ra màn hình chính để mở MicroAct'),
-                const _StepItem(
+                    text: 'Ghi màn hình cuộc gọi khoảng 10 giây trong Trung tâm điều khiển của iPhone.',
+                  ),
+                  const _StepItem(
                     number: 2,
-                    text:
-                        'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình'),
-                const _StepItem(
+                    text: 'Mở MicroAct, nhấn “Bắt đầu nhận diện” và chọn video vừa ghi.',
+                  ),
+                  const _StepItem(
                     number: 3,
-                    text:
-                        'Quay lại cuộc gọi, bấm vào cửa sổ cuộc gọi nhỏ để phóng to toàn màn hình'),
-                const _StepItem(
-                    number: 4,
-                    text:
-                        'Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN (camera của bạn trong cuộc gọi), rồi bấm ✓'),
-                const _StepItem(
-                    number: 5,
-                    text:
-                        'KHÔNG chạm vào màn hình, chờ lấy dữ liệu và chạy phân tích để nhận kết quả'),
+                    text: 'Khoanh ô camera của bạn, rồi gửi video để phân tích. Kết quả hiện trong MicroAct.',
+                  ),
+                ] else ...[
+                  const _StepItem(
+                      number: 1,
+                      text:
+                          'Đang trong cuộc gọi video (Zalo, Messenger...), thoát ra màn hình chính để mở MicroAct'),
+                  const _StepItem(
+                      number: 2,
+                      text:
+                          'Nhấn "Bắt đầu nhận diện", đọc lưu ý và cho phép ghi màn hình'),
+                  const _StepItem(
+                      number: 3,
+                      text:
+                          'Quay lại cuộc gọi, bấm vào cửa sổ cuộc gọi nhỏ để phóng to toàn màn hình'),
+                  const _StepItem(
+                      number: 4,
+                      text:
+                          'Kéo khung xanh vào đúng khu vực MẶT CỦA BẠN (camera của bạn trong cuộc gọi), rồi bấm ✓'),
+                  const _StepItem(
+                      number: 5,
+                      text:
+                          'KHÔNG chạm vào màn hình, chờ lấy dữ liệu và chạy phân tích để nhận kết quả'),
+                ],
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
-                    onPressed:
-                        _overlayGranted == true ? _beginRecognition : null,
-                    icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                    label: const Text('Bắt đầu nhận diện'),
+                    onPressed: (_usesVideoPicker ? !_busy : _overlayGranted == true)
+                        ? _beginRecognition
+                        : null,
+                    icon: _usesVideoPicker && _busy
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.play_arrow_rounded, size: 22),
+                    label: Text(_usesVideoPicker && _busy
+                        ? 'Đang xử lý video…'
+                        : 'Bắt đầu nhận diện'),
                     style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16)),
                   ),
                 ),
-                if (_overlayGranted == false) ...[
+                if (!_usesVideoPicker && _overlayGranted == false) ...[
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
