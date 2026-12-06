@@ -282,7 +282,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       if (!mounted) return;
       final outcome = await _analyze(
         pickedVideo.path, 0, null, 0, 0,
-        previewFrameCount: 0,
+        previewFrameCount: laptop?.previewFrameCount ?? 0,
         exclusionInVideo: exclusion.bounds,
         iosLaptop: laptop,
       );

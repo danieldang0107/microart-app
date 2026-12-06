@@ -3,7 +3,14 @@ import 'dart:io';
 
 import 'firebase_endpoint.dart';
 
-typedef AnalysisReply = ({int statusCode, String body});
+class AnalysisReply {
+  const AnalysisReply(this.statusCode, this.body, {this.previewFrameCount = 0});
+
+  final int statusCode;
+  final String body;
+  final int previewFrameCount;
+}
+
 typedef AnalysisSender = Future<AnalysisReply> Function(
   Uri endpoint,
   List<int> body, {
@@ -12,10 +19,11 @@ typedef AnalysisSender = Future<AnalysisReply> Function(
 });
 
 class IosLaptopEndpoint {
-  const IosLaptopEndpoint(this.uri, this.code);
+  const IosLaptopEndpoint(this.uri, this.code, {this.previewFrameCount = 0});
 
   final Uri uri;
   final String code;
+  final int previewFrameCount;
 }
 
 Future<AnalysisReply> sendAnalysisRequest(
@@ -34,7 +42,12 @@ Future<AnalysisReply> sendAnalysisRequest(
     request.add(body);
     final response = await request.close();
     final text = await response.transform(utf8.decoder).join();
-    return (statusCode: response.statusCode, body: text);
+    final headers = response.headers;
+    final previewFrameCount = headers.value('x-microact-preview') == 'jpeg-456'
+        ? (headers.value('x-microact-preview-frames') == '10' ? 10 : 3)
+        : 0;
+    return AnalysisReply(response.statusCode, text,
+        previewFrameCount: previewFrameCount);
   }
 
   try {
@@ -53,8 +66,7 @@ Future<IosLaptopEndpoint?> findIosLaptop(
   if (databaseUrl.isEmpty || code.isEmpty) return null;
 
   Future<IosLaptopEndpoint?> probe() async {
-    final origin = await lookup(databaseUrl);
-    final endpoint = origin.resolve('/automatic');
+    final endpoint = await lookup(databaseUrl);
     final reply = await send(
       endpoint,
       utf8.encode('{}'),
@@ -63,9 +75,9 @@ Future<IosLaptopEndpoint?> findIosLaptop(
     );
     if (reply.statusCode != HttpStatus.ok) return null;
     final body = jsonDecode(reply.body);
-    return body is Map && body['ready'] == true
-        ? IosLaptopEndpoint(endpoint, code)
-        : null;
+    if (body is! Map || !body.containsKey('final')) return null;
+    return IosLaptopEndpoint(endpoint, code,
+        previewFrameCount: reply.previewFrameCount);
   }
 
   try {
@@ -81,6 +93,14 @@ Future<AnalysisReply> sendIosAnalysis(
   List<int> body, {
   AnalysisSender send = sendAnalysisRequest,
 }) async {
+  if (laptop != null && laptop.previewFrameCount > 0) {
+    return send(
+      laptop.uri,
+      body,
+      code: laptop.code,
+      timeout: const Duration(seconds: 120),
+    );
+  }
   if (laptop != null) {
     try {
       final reply = await send(
@@ -93,7 +113,8 @@ Future<AnalysisReply> sendIosAnalysis(
         // Both conclusions and insufficient evidence are valid responses.
         // A content/decode error should also reach the user without a retry.
         final data = jsonDecode(reply.body);
-        if (data is Map && (data['final'] is Map || data['error'] != null)) {
+        if (data is Map &&
+            (data.containsKey('final') || data['error'] != null)) {
           return reply;
         }
       } else if (reply.statusCode == HttpStatus.badRequest ||
