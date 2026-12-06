@@ -27,6 +27,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/ios_laptop_code.txt
     - assets/icons/home.svg
     - assets/icons/history.svg
     - assets/icons/notifications.svg

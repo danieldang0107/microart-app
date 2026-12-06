@@ -15,6 +15,7 @@ import '../../core/models/history_entry.dart';
 import '../../core/models/notification_entry.dart';
 import '../../core/recognition_labels.dart';
 import 'firebase_endpoint.dart';
+import 'ios_backend.dart';
 import 'ios_video.dart';
 import 'video_exclusion_screen.dart';
 
@@ -239,6 +240,16 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
     }
   }
 
+  Future<String> _iosLaptopCode() async {
+    if (_demoCode.isNotEmpty) return _demoCode;
+    try {
+      final code = (await rootBundle.loadString('assets/ios_laptop_code.txt')).trim();
+      return RegExp(r'^[a-fA-F0-9]{16,64}$').hasMatch(code) ? code : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   Future<void> _startVideoAnalysis() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -258,22 +269,14 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       );
       if (exclusion == null || !mounted) return;
 
-      // The CI IPA has no laptop code, so it uses the existing Modal endpoint.
-      if (_demoCode.isNotEmpty && _firebaseDatabase.isNotEmpty) {
-        if (!await _prepareLaptopEndpoint()) return;
-        final frames = await _warmUpServer();
-        if (!mounted) return;
-        if (frames != 0) {
-          _showSnack(frames == null
-              ? 'Chưa kết nối được máy chủ laptop. Hãy thử lại.'
-              : 'Chuyển máy chủ laptop sang phân tích tự động (phím A) rồi thử lại.');
-          return;
-        }
-      }
+      final laptopCode = await _iosLaptopCode();
+      final laptop = await findIosLaptop(_firebaseDatabase, laptopCode);
+      if (!mounted) return;
       final outcome = await _analyze(
         pickedVideo.path, 0, null, 0, 0,
         previewFrameCount: 0,
         exclusionInVideo: exclusion.bounds,
+        iosLaptop: laptop,
       );
       if (!mounted) return;
       final error = outcome['error'];
@@ -680,8 +683,7 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
   // hoặc {'error': '...'}.
   Future<Map<String, dynamic>> _analyze(
       String videoPath, double trimStartSec, Map<String, dynamic>? zone, double screenW, double screenH,
-      {required int previewFrameCount, Rect? exclusionInVideo}) async {
-    HttpClient? client;
+      {required int previewFrameCount, Rect? exclusionInVideo, IosLaptopEndpoint? iosLaptop}) async {
     try {
       final payload = <String, dynamic>{};
       int? videoLength;
@@ -729,25 +731,21 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
         }
       }
       final body = utf8.encode(jsonEncode(payload));
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
       final sw = Stopwatch()..start();
-      final req = await client.postUrl(_serverUri);
-      req.followRedirects = false;
-      if (_firebaseDatabase.isNotEmpty && _demoCode.isNotEmpty) {
-        req.headers.set('X-MicroAct-Code', _demoCode);
-      }
-      req.headers.contentType = ContentType.json;
-      req.contentLength = body.length;
-      req.add(body);
-      final resp = await req.close().timeout(const Duration(seconds: 200));
-      final text = await resp.transform(utf8.decoder).join();
-      if (_firebaseDatabase.isNotEmpty && resp.statusCode == HttpStatus.unauthorized) {
+      final response = _usesVideoPicker
+          ? await sendIosAnalysis(_serverUri, iosLaptop, body)
+          : await sendAnalysisRequest(
+              _serverUri, body,
+              code: _firebaseDatabase.isNotEmpty ? _demoCode : '',
+              timeout: const Duration(seconds: 200),
+            );
+      if (_firebaseDatabase.isNotEmpty && response.statusCode == HttpStatus.unauthorized) {
         return {'error': 'Bản MicroAct này chưa được cấp quyền. Hãy cài bản mới từ ban tổ chức.'};
       }
-      if (resp.statusCode != 200) {
-        return {'error': 'Máy chủ trả về lỗi (${resp.statusCode}). Hãy thử lại.'};
+      if (response.statusCode != HttpStatus.ok) {
+        return {'error': 'Máy chủ trả về lỗi (${response.statusCode}). Hãy thử lại.'};
       }
-      final data = jsonDecode(text) as Map<String, dynamic>;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
       final timing = data['timing_debug'];
       final srvSec = timing is Map ? timing['total_server_sec'] : null;
       _log('[MicroArt] gửi ${(body.length / 1048576).toStringAsFixed(2)}MB + chờ server: ${sw.elapsedMilliseconds}ms; '
@@ -767,8 +765,6 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
       return {'error': previewFrameCount > 0
           ? 'Có lỗi khi gửi ảnh xem trước lên máy chủ.'
           : 'Có lỗi khi gửi video lên máy chủ.'};
-    } finally {
-      client?.close();
     }
   }
 
