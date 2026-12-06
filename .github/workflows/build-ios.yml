@@ -30,7 +30,7 @@ jobs:
         run: |
           app="build/ios/iphoneos/Runner.app"
           test -x "$app/Runner"
-          xcrun lipo -verify_arch arm64 "$app/Runner"
+          xcrun lipo "$app/Runner" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/Payload"
           ditto "$app" "$RUNNER_TEMP/Payload/Runner.app"
           ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/Payload" "$GITHUB_WORKSPACE/MicroAct-iOS.ipa"
