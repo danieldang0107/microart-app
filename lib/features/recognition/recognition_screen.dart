@@ -173,8 +173,8 @@ class _RecognitionScreenState extends State<RecognitionScreen> with WidgetsBindi
           '• Khung xanh phải che đúng MẶT CỦA BẠN (ô nhỏ của bạn trong cuộc gọi). Hệ thống sẽ không '
           'phân tích vùng đó.\n\n'
           '• Bên kia chỉ nên có 1 người.\n\n'
-          '• App ghi khoảng 10 giây màn hình. Dữ liệu ghi cần cho lượt kiểm tra được gửi lên máy chủ. '
-          'Hãy xin phép người bên kia trước khi kiểm tra.',
+          '• MicroAct giúp bạn nhận biết dấu hiệu giả mạo trong cuộc gọi. '
+          'Hãy xác minh thêm danh tính người bên kia trước khi đưa ra quyết định quan trọng.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Hủy')),
